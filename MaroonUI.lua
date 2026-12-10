@@ -470,7 +470,7 @@ function Layout.Build(window, title)
     window.Gui = gui
     window.Panel = Util.Create("Frame", {Name = "Window", BackgroundColor3 = Theme.Background,
         Size = UDim2.fromOffset(Theme.WindowWidth, Theme.WindowHeight), ClipsDescendants = true,
-        Visible = not window.Parent:FindFirstChild("MaroonLoading")}, gui)
+        Visible = not window.LoadingGui}, gui)
     Util.Round(window.Panel, 6)
     Util.Stroke(window.Panel)
     window.Top = Util.Create("Frame", {Name = "TitleBar", BackgroundColor3 = Theme.Sidebar,
@@ -1294,6 +1294,12 @@ function Window:SetVisible(visible)
     self.Panel.Visible, self.Reopen.Visible = self.Visible, self.StatusBar or not self.Visible
 end
 
+function Window:FinishLoading()
+    local loading = self.LoadingGui
+    self.LoadingGui = nil
+    if loading and loading.Parent then loading:Destroy() end
+end
+
 function Window:Initialize()
     assert(not self.Destroyed, "Window is destroyed")
     if self.Initialized then return self end
@@ -1318,8 +1324,7 @@ function Window:Initialize()
     end
     self.Initializing = false
     if not self.Destroyed then self.Persistence:MarkDirty() end
-    local loading = self.Parent:FindFirstChild("MaroonLoading")
-    if loading then loading:Destroy() end
+    self:FinishLoading()
     if not self.Destroyed then self.Panel.Visible = self.Visible end
     return self
 end
@@ -1329,6 +1334,7 @@ function Window:Destroy(fromGui)
     for _, control in ipairs(self.Controls) do if control.CancelDrag then control:CancelDrag() end end
     if self.Destroyed then return end
     self.Destroyed = true
+    self:FinishLoading()
     self.Persistence:Flush()
     self:CloseDropdown()
     self.Dragging = nil
@@ -1370,11 +1376,16 @@ function Window.new(options)
     assert(player or options.Parent, "MaroonUI requires a client or an explicit Parent")
     local toggleKey = options.ToggleKey or Enum.KeyCode.RightShift
     assert(Settings.ValidKey(toggleKey), "ToggleKey must be a usable KeyCode")
+    local parent = options.Parent or player:WaitForChild("PlayerGui")
+    local playerGui = player and player:FindFirstChild("PlayerGui")
+    local loading = playerGui and playerGui:FindFirstChild("MaroonLoading")
+    if not loading then loading = parent:FindFirstChild("MaroonLoading") end
     local self = setmetatable({Tabs = {}, Controls = {}, Ids = {}, Connections = {}, Tweens = {}, Visible = true,
+        LoadingGui = loading,
         Query = "", Width = Theme.WindowWidth, Height = Theme.WindowHeight, ToggleKey = toggleKey, OnUnload = options.OnUnload,
         OnDragEnd = options.OnDragEnd, StatusBar = options.StatusBar ~= false,
         StatusGame = options.GameName or (options.Title or "Game"):gsub("^Helper %- ", ""):gsub(" Helper$", ""), StatusMessage = "Ready", StatusFps = nil,
-        Parent = options.Parent or player:WaitForChild("PlayerGui"), Input = game:GetService("UserInputService"),
+        Parent = parent, Input = game:GetService("UserInputService"),
         InputGuard = options.InputGuard,
         GuiService = game:GetService("GuiService"), TweenService = game:GetService("TweenService")}, Window)
     self.Persistence = Persistence.new(self, options.ConfigId)
