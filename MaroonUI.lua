@@ -519,14 +519,29 @@ function Layout.Build(window, title)
     window.Reopen = Util.Button(gui, "", {Name = "Reopen", Position = UDim2.new(0, 16, 0.5, -24),
         Size = UDim2.fromOffset(48, 48), BackgroundColor3 = Theme.Accent, Visible = false})
     local image
-    if type(isfile) == "function" and type(getcustomasset) == "function" then
+    local customAsset = type(getcustomasset) == "function" and getcustomasset or getsynasset
+    if type(isfile) == "function" and type(customAsset) == "function" then
         local ok, asset = pcall(function()
-            if isfile("MaroonUI/MaroonUI-icon.png") then return getcustomasset("MaroonUI/MaroonUI-icon.png") end
+            if isfile("MaroonUI/MaroonUI-icon.png") then return customAsset("MaroonUI/MaroonUI-icon.png") end
         end)
         if ok then image = asset end
     end
-    local mark = Util.Label(window.Reopen, "⚓", {Name = "MaroonMark", Size = UDim2.fromScale(1, 1),
-        Font = Theme.Bold, TextSize = 28, TextColor3 = Color3.fromRGB(255, 235, 240)})
+    local mark = Util.Create("Frame", {Name = "MaroonMark", Size = UDim2.fromScale(1, 1),
+        BackgroundColor3 = Color3.fromRGB(34, 14, 24), Active = false}, window.Reopen)
+    Util.Round(mark, 8)
+    local hook = Util.Create("Frame", {Name = "Hook", Position = UDim2.fromOffset(12, 12),
+        Size = UDim2.fromOffset(24, 25), BackgroundColor3 = Color3.fromRGB(234, 217, 224), Active = false}, mark)
+    Util.Round(hook, 12)
+    local cutout = Util.Create("Frame", {Position = UDim2.fromOffset(5, 0), Size = UDim2.fromOffset(14, 19),
+        BackgroundColor3 = Color3.fromRGB(34, 14, 24), Active = false}, hook)
+    Util.Round(cutout, 7)
+    Util.Create("Frame", {Position = UDim2.fromOffset(12, 5), Size = UDim2.fromOffset(8, 15),
+        BackgroundColor3 = Color3.fromRGB(34, 14, 24), Active = false}, hook)
+    local shaft = Util.Create("Frame", {Position = UDim2.fromOffset(31, 8), Size = UDim2.fromOffset(5, 20),
+        BackgroundColor3 = Color3.fromRGB(234, 217, 224), Active = false}, mark)
+    Util.Round(shaft, 3)
+    Util.Create("Frame", {Position = UDim2.fromOffset(9, 39), Size = UDim2.fromOffset(30, 2),
+        BackgroundColor3 = Color3.fromRGB(200, 48, 88), Active = false}, mark)
     if type(image) == "string" and image ~= "" then
         local icon = Util.Create("ImageLabel", {Name = "MaroonIcon", BackgroundTransparency = 1, Active = false,
             Size = UDim2.fromScale(1, 1), Image = image, ScaleType = Enum.ScaleType.Crop, Visible = false}, window.Reopen)
@@ -1280,6 +1295,8 @@ function Window:Initialize()
     end
     self.Initializing = false
     if not self.Destroyed then self.Persistence:MarkDirty() end
+    local loading = self.Parent:FindFirstChild("MaroonLoading")
+    if loading then task.delay(1.2, function() if loading.Parent then loading:Destroy() end end) end
     return self
 end
 
