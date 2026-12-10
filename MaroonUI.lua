@@ -167,7 +167,7 @@ end
 function Drag.Attach(window)
     window:Connect(window.Reopen.Activated, function(input)
         if window.SuppressReopenClick and (not input or Util.IsPointer(input)) then return end
-        window:SetVisible(true)
+        if window.StatusBar then window:SetVisible(not window.Visible) else window:SetVisible(true) end
     end)
     window:Connect(window.Reopen.InputBegan, function(input)
         if not window.Reopen.Visible or not Util.IsPointer(input) then return end
@@ -469,7 +469,8 @@ function Layout.Build(window, title)
         DisplayOrder = 1000, ZIndexBehavior = Enum.ZIndexBehavior.Sibling}, window.Parent)
     window.Gui = gui
     window.Panel = Util.Create("Frame", {Name = "Window", BackgroundColor3 = Theme.Background,
-        Size = UDim2.fromOffset(Theme.WindowWidth, Theme.WindowHeight), ClipsDescendants = true}, gui)
+        Size = UDim2.fromOffset(Theme.WindowWidth, Theme.WindowHeight), ClipsDescendants = true,
+        Visible = not window.Parent:FindFirstChild("MaroonLoading")}, gui)
     Util.Round(window.Panel, 6)
     Util.Stroke(window.Panel)
     window.Top = Util.Create("Frame", {Name = "TitleBar", BackgroundColor3 = Theme.Sidebar,
@@ -516,39 +517,47 @@ function Layout.Build(window, title)
     window.SearchPage, window.SearchColumns = Layout.Page(window, "SearchResults")
     window.Empty = Util.Label(window.Main, "No matching features", {Position = UDim2.fromOffset(10, 36),
         Size = UDim2.new(1, -20, 0, 24), TextColor3 = Theme.Muted, Visible = false})
-    window.Reopen = Util.Button(gui, "", {Name = "Reopen", Position = UDim2.new(0, 16, 0.5, -24),
-        Size = UDim2.fromOffset(48, 48), BackgroundColor3 = Theme.Accent, Visible = false})
-    local image
-    local customAsset = type(getcustomasset) == "function" and getcustomasset or getsynasset
-    if type(isfile) == "function" and type(customAsset) == "function" then
-        local ok, asset = pcall(function()
-            if isfile("MaroonUI/MaroonUI-icon.png") then return customAsset("MaroonUI/MaroonUI-icon.png") end
-        end)
-        if ok then image = asset end
-    end
-    local mark = Util.Create("Frame", {Name = "MaroonMark", Size = UDim2.fromScale(1, 1),
-        BackgroundColor3 = Color3.fromRGB(34, 14, 24), Active = false}, window.Reopen)
-    Util.Round(mark, 8)
-    local hook = Util.Create("Frame", {Name = "Hook", Position = UDim2.fromOffset(12, 12),
-        Size = UDim2.fromOffset(24, 25), BackgroundColor3 = Color3.fromRGB(234, 217, 224), Active = false}, mark)
-    Util.Round(hook, 12)
-    local cutout = Util.Create("Frame", {Position = UDim2.fromOffset(5, 0), Size = UDim2.fromOffset(14, 19),
-        BackgroundColor3 = Color3.fromRGB(34, 14, 24), Active = false}, hook)
-    Util.Round(cutout, 7)
-    Util.Create("Frame", {Position = UDim2.fromOffset(12, 5), Size = UDim2.fromOffset(8, 15),
-        BackgroundColor3 = Color3.fromRGB(34, 14, 24), Active = false}, hook)
-    local shaft = Util.Create("Frame", {Position = UDim2.fromOffset(31, 8), Size = UDim2.fromOffset(5, 20),
-        BackgroundColor3 = Color3.fromRGB(234, 217, 224), Active = false}, mark)
-    Util.Round(shaft, 3)
-    Util.Create("Frame", {Position = UDim2.fromOffset(9, 39), Size = UDim2.fromOffset(30, 2),
-        BackgroundColor3 = Color3.fromRGB(200, 48, 88), Active = false}, mark)
-    if type(image) == "string" and image ~= "" then
-        local icon = Util.Create("ImageLabel", {Name = "MaroonIcon", BackgroundTransparency = 1, Active = false,
-            Size = UDim2.fromScale(1, 1), Image = image, ScaleType = Enum.ScaleType.Crop, Visible = false}, window.Reopen)
-        Util.Round(icon)
-        local function updateIcon() icon.Visible = icon.IsLoaded; mark.Visible = not icon.IsLoaded end
-        window:Connect(icon:GetPropertyChangedSignal("IsLoaded"), updateIcon)
-        updateIcon()
+    if window.StatusBar then
+        window.Reopen = Util.Button(gui, window.StatusGame .. "  ·  -- FPS  ·  Ready", {Name = "Reopen",
+            Position = UDim2.new(0.5, -180, 0, 8), Size = UDim2.fromOffset(360, 32),
+            BackgroundColor3 = Theme.Sidebar, TextColor3 = Theme.Text, Font = Theme.Medium,
+            TextSize = Theme.TextSize, TextTruncate = Enum.TextTruncate.AtEnd, Visible = true})
+        Util.Stroke(window.Reopen, Theme.Accent)
+    else
+        window.Reopen = Util.Button(gui, "", {Name = "Reopen", Position = UDim2.new(0, 16, 0.5, -24),
+            Size = UDim2.fromOffset(48, 48), BackgroundColor3 = Theme.Accent, Visible = false})
+        local image
+        local customAsset = type(getcustomasset) == "function" and getcustomasset or getsynasset
+        if type(isfile) == "function" and type(customAsset) == "function" then
+            local ok, asset = pcall(function()
+                if isfile("MaroonUI/MaroonUI-icon.png") then return customAsset("MaroonUI/MaroonUI-icon.png") end
+            end)
+            if ok then image = asset end
+        end
+        local mark = Util.Create("Frame", {Name = "MaroonMark", Size = UDim2.fromScale(1, 1),
+            BackgroundColor3 = Color3.fromRGB(34, 14, 24), Active = false}, window.Reopen)
+        Util.Round(mark, 8)
+        local hook = Util.Create("Frame", {Name = "Hook", Position = UDim2.fromOffset(12, 12),
+            Size = UDim2.fromOffset(24, 25), BackgroundColor3 = Color3.fromRGB(234, 217, 224), Active = false}, mark)
+        Util.Round(hook, 12)
+        local cutout = Util.Create("Frame", {Position = UDim2.fromOffset(5, 0), Size = UDim2.fromOffset(14, 19),
+            BackgroundColor3 = Color3.fromRGB(34, 14, 24), Active = false}, hook)
+        Util.Round(cutout, 7)
+        Util.Create("Frame", {Position = UDim2.fromOffset(12, 5), Size = UDim2.fromOffset(8, 15),
+            BackgroundColor3 = Color3.fromRGB(34, 14, 24), Active = false}, hook)
+        local shaft = Util.Create("Frame", {Position = UDim2.fromOffset(31, 8), Size = UDim2.fromOffset(5, 20),
+            BackgroundColor3 = Color3.fromRGB(234, 217, 224), Active = false}, mark)
+        Util.Round(shaft, 3)
+        Util.Create("Frame", {Position = UDim2.fromOffset(9, 39), Size = UDim2.fromOffset(30, 2),
+            BackgroundColor3 = Color3.fromRGB(200, 48, 88), Active = false}, mark)
+        if type(image) == "string" and image ~= "" then
+            local icon = Util.Create("ImageLabel", {Name = "MaroonIcon", BackgroundTransparency = 1, Active = false,
+                Size = UDim2.fromScale(1, 1), Image = image, ScaleType = Enum.ScaleType.Crop, Visible = false}, window.Reopen)
+            Util.Round(icon)
+            local function updateIcon() icon.Visible = icon.IsLoaded; mark.Visible = not icon.IsLoaded end
+            window:Connect(icon:GetPropertyChangedSignal("IsLoaded"), updateIcon)
+            updateIcon()
+        end
     end
     Util.Interactive(window, window.Reopen)
 end
@@ -1246,6 +1255,20 @@ function Window:AntiAfkPulse()
     if not sent then warn("[MaroonUI] Anti AFK input unavailable: " .. tostring(reason)) end
 end
 
+function Window:SetStatus(message)
+    if self.Destroyed or not self.StatusBar or type(message) ~= "string" then return end
+    if self.StatusMessage == message then return end
+    self.StatusMessage = message
+    self:UpdateStatusBar()
+end
+
+function Window:UpdateStatusBar()
+    if self.StatusBar and self.Reopen then
+        local fps = self.StatusFps and tostring(self.StatusFps) or "--"
+        self.Reopen.Text = self.StatusGame .. "  ·  " .. fps .. " FPS  ·  " .. self.StatusMessage
+    end
+end
+
 function Window:SetToggleKey(key)
     if self.Destroyed then return false end
     if not Settings.ValidKey(key) then return false end
@@ -1268,7 +1291,7 @@ function Window:SetVisible(visible)
     local focused = self.Input:GetFocusedTextBox()
     if focused and focused:IsDescendantOf(self.Gui) then focused:ReleaseFocus() end
     self.Visible = visible == true
-    self.Panel.Visible, self.Reopen.Visible = self.Visible, not self.Visible
+    self.Panel.Visible, self.Reopen.Visible = self.Visible, self.StatusBar or not self.Visible
 end
 
 function Window:Initialize()
@@ -1296,7 +1319,8 @@ function Window:Initialize()
     self.Initializing = false
     if not self.Destroyed then self.Persistence:MarkDirty() end
     local loading = self.Parent:FindFirstChild("MaroonLoading")
-    if loading then task.delay(1.2, function() if loading.Parent then loading:Destroy() end end) end
+    if loading then loading:Destroy() end
+    if not self.Destroyed then self.Panel.Visible = self.Visible end
     return self
 end
 
@@ -1335,6 +1359,7 @@ function Window:Resize()
     self.Y = math.clamp(y, 12, math.max(12, size.Y - self.Height - 12))
     self.Panel.Size = UDim2.fromOffset(self.Width, self.Height)
     self.Panel.Position = UDim2.fromOffset(self.X, self.Y)
+    if self.StatusBar then self.Reopen.Size = UDim2.fromOffset(math.min(360, math.max(1, size.X - 16)), 32) end
     Drag.ClampIcon(self, size)
     self:Reflow()
 end
@@ -1347,7 +1372,8 @@ function Window.new(options)
     assert(Settings.ValidKey(toggleKey), "ToggleKey must be a usable KeyCode")
     local self = setmetatable({Tabs = {}, Controls = {}, Ids = {}, Connections = {}, Tweens = {}, Visible = true,
         Query = "", Width = Theme.WindowWidth, Height = Theme.WindowHeight, ToggleKey = toggleKey, OnUnload = options.OnUnload,
-        OnDragEnd = options.OnDragEnd,
+        OnDragEnd = options.OnDragEnd, StatusBar = options.StatusBar ~= false,
+        StatusGame = options.GameName or (options.Title or "Game"):gsub("^Helper %- ", ""):gsub(" Helper$", ""), StatusMessage = "Ready", StatusFps = nil,
         Parent = options.Parent or player:WaitForChild("PlayerGui"), Input = game:GetService("UserInputService"),
         InputGuard = options.InputGuard,
         GuiService = game:GetService("GuiService"), TweenService = game:GetService("TweenService")}, Window)
@@ -1358,6 +1384,19 @@ function Window.new(options)
     self:Connect(self.Gui:GetPropertyChangedSignal("AbsoluteSize"), function() self:Resize() end)
     self:Connect(self.HideButton.Activated, function() self:SetVisible(false) end)
     Drag.Attach(self)
+    if self.StatusBar then
+        local elapsed, frames = 0, 0
+        local runService = game:GetService("RunService")
+        self:Connect(runService.RenderStepped, function(delta)
+            if type(delta) ~= "number" or delta <= 0 then return end
+            elapsed, frames = elapsed + delta, frames + 1
+            if elapsed >= 0.5 then
+                self.StatusFps = math.floor(frames / elapsed + 0.5)
+                elapsed, frames = 0, 0
+                self:UpdateStatusBar()
+            end
+        end)
+    end
     self:Connect(self.Search:GetPropertyChangedSignal("Text"), function()
         self:CloseDropdown()
         self.Query = Util.Trim(self.Search.Text):lower()
