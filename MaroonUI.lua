@@ -1166,6 +1166,40 @@ local Servers = require("Servers")
 local Window = {}
 Window.__index = Window
 
+-- A shared lease prevents one window from locking the mouse while another is open.
+local cursorOwners = {}
+local cursorInput, cursorRunService, previousMouseBehavior, previousMouseIcon
+local cursorStepName = "MaroonUI_Cursor_" .. tostring({}):gsub("[^%w]", "")
+local function releaseCursor(window)
+    if not cursorOwners[window] then return end
+    cursorOwners[window] = nil
+    if next(cursorOwners) then return end
+    cursorRunService:UnbindFromRenderStep(cursorStepName)
+    cursorInput.MouseBehavior = previousMouseBehavior
+    cursorInput.MouseIconEnabled = previousMouseIcon
+    cursorInput, cursorRunService = nil, nil
+end
+
+local function acquireCursor(window)
+    if cursorOwners[window] then return end
+    if not next(cursorOwners) then
+        cursorInput = window.Input
+        cursorRunService = game:GetService("RunService")
+        previousMouseBehavior = cursorInput.MouseBehavior
+        previousMouseIcon = cursorInput.MouseIconEnabled
+        local function showCursor()
+            if cursorInput.MouseBehavior ~= Enum.MouseBehavior.Default then
+                cursorInput.MouseBehavior = Enum.MouseBehavior.Default
+            end
+            if not cursorInput.MouseIconEnabled then cursorInput.MouseIconEnabled = true end
+        end
+        showCursor()
+        -- Run after the default camera so first-person camera scripts cannot relock it.
+        cursorRunService:BindToRenderStep(cursorStepName, Enum.RenderPriority.Camera.Value + 1, showCursor)
+    end
+    cursorOwners[window] = true
+end
+
 function Window:Connect(signal, callback, group)
     local connection = signal:Connect(function(...)
         if not self.Destroyed then callback(...) end
@@ -1292,6 +1326,9 @@ function Window:SetVisible(visible)
     if focused and focused:IsDescendantOf(self.Gui) then focused:ReleaseFocus() end
     self.Visible = visible == true
     self.Panel.Visible, self.Reopen.Visible = self.Visible, self.StatusBar or not self.Visible
+    if self.Initialized then
+        if self.Visible then acquireCursor(self) else releaseCursor(self) end
+    end
 end
 
 function Window:FinishLoading()
@@ -1325,7 +1362,10 @@ function Window:Initialize()
     self.Initializing = false
     if not self.Destroyed then self.Persistence:MarkDirty() end
     self:FinishLoading()
-    if not self.Destroyed then self.Panel.Visible = self.Visible end
+    if not self.Destroyed then
+        self.Panel.Visible = self.Visible
+        if self.Visible then acquireCursor(self) end
+    end
     return self
 end
 
@@ -1334,6 +1374,7 @@ function Window:Destroy(fromGui)
     for _, control in ipairs(self.Controls) do if control.CancelDrag then control:CancelDrag() end end
     if self.Destroyed then return end
     self.Destroyed = true
+    releaseCursor(self)
     self:FinishLoading()
     self.Persistence:Flush()
     self:CloseDropdown()
