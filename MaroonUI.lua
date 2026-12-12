@@ -1326,6 +1326,7 @@ function Window:SetVisible(visible)
     if focused and focused:IsDescendantOf(self.Gui) then focused:ReleaseFocus() end
     self.Visible = visible == true
     self.Panel.Visible, self.Reopen.Visible = self.Visible, self.StatusBar or not self.Visible
+    self.CursorModal.Visible = self.Initialized and self.Visible
     if self.Initialized then
         if self.Visible then acquireCursor(self) else releaseCursor(self) end
     end
@@ -1364,6 +1365,7 @@ function Window:Initialize()
     self:FinishLoading()
     if not self.Destroyed then
         self.Panel.Visible = self.Visible
+        self.CursorModal.Visible = self.Visible
         if self.Visible then acquireCursor(self) end
     end
     return self
@@ -1431,6 +1433,12 @@ function Window.new(options)
         GuiService = game:GetService("GuiService"), TweenService = game:GetService("TweenService")}, Window)
     self.Persistence = Persistence.new(self, options.ConfigId)
     Layout.Build(self, options.Title or "Maroon UI")
+    -- Modal participates in Roblox camera input arbitration without covering controls.
+    local modal = Instance.new("TextButton")
+    modal.Name, modal.Size = "CursorModal", UDim2.fromOffset(0, 0)
+    modal.BackgroundTransparency, modal.Text, modal.Modal, modal.Visible = 1, "", true, false
+    modal.Parent = self.Gui
+    self.CursorModal = modal
     Settings.Build(self)
     self:Connect(self.Gui.Destroying, function() self:Destroy(true) end)
     self:Connect(self.Gui:GetPropertyChangedSignal("AbsoluteSize"), function() self:Resize() end)
