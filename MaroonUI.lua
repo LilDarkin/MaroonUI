@@ -364,6 +364,7 @@ factories["Layout"] = function(require)
 local Theme = require("Theme")
 local Util = require("Util")
 local Section = require("Section")
+local Settings = require("Settings")
 local Layout = {}
 
 function Layout.Page(window, name)
@@ -412,6 +413,8 @@ function Layout.Reflow(window)
     window.Sidebar.Size = UDim2.new(0, sidebarWidth, 1, -Theme.HeaderHeight)
     window.Main.Position = UDim2.fromOffset(sidebarWidth + 1, Theme.HeaderHeight)
     window.Main.Size = UDim2.new(1, -sidebarWidth - 1, 1, -Theme.HeaderHeight)
+    Settings.Reflow(window, window.Width - sidebarWidth - 1)
+    window.Brand.Size = UDim2.new(0, compact and 96 or 222, 1, 0)
     window.Search.Position = UDim2.fromOffset(compact and 116 or 246, 6)
     window.Search.Size = UDim2.new(1, compact and -154 or -284, 0, 24)
     window.SearchIcon.Position = UDim2.fromOffset(compact and 122 or 252, 12)
@@ -577,6 +580,7 @@ return Library
 
 end
 factories["Persistence"] = function(require)
+local Theme = require("Theme")
 local Persistence = {}
 Persistence.__index = Persistence
 
@@ -586,15 +590,31 @@ function Persistence.new(window, configId)
     local self = setmetatable({Window = window, Dirty = false, ConfigId = configId}, Persistence)
     self.Available = configId ~= nil and type(readfile) == "function" and type(writefile) == "function"
         and type(makefolder) == "function"
-    self.Status = self.Available and "Autosave ready" or "Session only · file storage unavailable"
     if configId then self.Path = "MaroonUI/" .. configId .. ".json" end
+    if self.Available then self:SetStatus("Autosave ready")
+    else self:SetStatus("Session only", "file storage unavailable") end
     self.Http = game:GetService("HttpService")
     return self
 end
 
-function Persistence:SetStatus(status)
-    self.Status = status
-    if self.Window.StorageLabel then self.Window.StorageLabel.Text = status end
+function Persistence:RenderStatus()
+    local badge = self.Window.StorageBadge
+    if not badge then return end
+    badge.Text = self.State
+    badge.TextColor3 = self.State == "Saved" and Theme.Success
+        or self.State == "Session only" and Theme.Muted
+        or self.State == "Invalid settings" and Theme.Focus or Theme.Text
+    self.Window.StorageLabel.Text = self.Detail
+end
+
+function Persistence:SetStatus(state, detail)
+    self.State = state
+    self.Status = detail and (state .. " · " .. detail) or state
+    self.Detail = detail or self.Path
+    if state == "Session only" or state == "Invalid settings" then
+        self.Detail = self.Detail:gsub("^%l", string.upper) .. "."
+    end
+    self:RenderStatus()
 end
 
 function Persistence:Read()
@@ -605,12 +625,12 @@ function Persistence:Read()
     end
     local read, raw = pcall(readfile, self.Path)
     if not read then
-        self:SetStatus("Session only · settings could not be read")
+        self:SetStatus("Session only", "settings could not be read")
         return nil
     end
     local decoded, data = pcall(self.Http.JSONDecode, self.Http, raw)
     if not decoded or type(data) ~= "table" or data.version ~= 1 or type(data.controls) ~= "table" then
-        self:SetStatus("Invalid settings · using defaults")
+        self:SetStatus("Invalid settings", "using defaults")
         return nil
     end
     return data
@@ -643,9 +663,9 @@ function Persistence:Flush()
             controls = controls}))
     end)
     self.Dirty = false
-    if ok then self:SetStatus("Saved · " .. self.Path)
+    if ok then self:SetStatus("Saved", self.Path)
     else
-        self:SetStatus("Session only · save failed")
+        self:SetStatus("Session only", "save failed")
         warn("[MaroonUI] Settings save failed: " .. tostring(reason))
     end
 end
@@ -779,6 +799,56 @@ factories["Settings"] = function(require)
 local Theme = require("Theme")
 local Util = require("Util")
 local Settings = {}
+local actionWidth = 108
+
+local function row(window, name, title, description)
+    local frame = Util.Create("Frame", {Name = name, LayoutOrder = #window.SettingsRows + 1,
+        BackgroundColor3 = Theme.Surface, Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y}, window.SettingsPage)
+    Util.Round(frame, 6)
+    Util.Padding(frame, Theme.Space.Medium)
+    local flow = Util.List(frame, Theme.Space.Medium)
+    local text = Util.Create("Frame", {Name = "Details", LayoutOrder = 1, BackgroundTransparency = 1,
+        AutomaticSize = Enum.AutomaticSize.Y, Size = UDim2.new(1, 0, 0, 0)}, frame)
+    Util.List(text, 3)
+    Util.Label(text, title, {LayoutOrder = 1, Font = Theme.Bold, TextSize = 15})
+    local detail = Util.Label(text, description, {LayoutOrder = 2, TextColor3 = Theme.Muted,
+        TextSize = Theme.ControlTextSize})
+    local action = Util.Create("Frame", {Name = "Action", LayoutOrder = 2, BackgroundTransparency = 1,
+        Size = UDim2.fromOffset(actionWidth, 30)}, frame)
+    table.insert(window.SettingsRows, {Flow = flow, Details = text})
+    return action, detail
+end
+
+function Settings.Reflow(window, width)
+    local stacked = width < 360
+    if window.SettingsStacked == stacked then return end
+    window.SettingsStacked = stacked
+    window.AntiAfkButton.Position = UDim2.fromScale(stacked and 0 or 1, 0.5)
+    window.AntiAfkButton.AnchorPoint = Vector2.new(stacked and 0 or 1, 0.5)
+    for _, item in ipairs(window.SettingsRows) do
+        item.Flow.FillDirection = stacked and Enum.FillDirection.Vertical or Enum.FillDirection.Horizontal
+        item.Flow.VerticalAlignment = stacked and Enum.VerticalAlignment.Top or Enum.VerticalAlignment.Center
+        item.Flow.Padding = UDim.new(0, stacked and Theme.Space.Small or Theme.Space.Medium)
+        item.Details.Size = UDim2.new(1, stacked and 0 or -actionWidth - Theme.Space.Medium, 0, 0)
+    end
+end
+
+function Settings.Capture(window, active)
+    window.CapturingKey = active
+    window.KeyButton.Text = active and "Press a key…" or window.ToggleKey.Name
+    window.KeyButton.BackgroundColor3 = active and Theme.Accent or Theme.Input
+    window.KeyHint.Text = active and "Press Escape to cancel." or "Select a new key to show or hide the menu."
+end
+
+function Settings.ShowAntiAfk(window, enabled)
+    local switch = window.AntiAfkButton
+    switch.Text = enabled and "ON" or "OFF"
+    switch.TextXAlignment = enabled and Enum.TextXAlignment.Left or Enum.TextXAlignment.Right
+    switch.BackgroundColor3 = enabled and Theme.Accent or Theme.Input
+    window.AntiAfkKnob.Position = UDim2.new(enabled and 1 or 0, enabled and -4 or 4, 0.5, 0)
+    window.AntiAfkKnob.BackgroundColor3 = enabled and Theme.Text or Theme.Muted
+end
 
 function Settings.ValidKey(key)
     return typeof(key) == "EnumItem" and key.EnumType == Enum.KeyCode
@@ -789,18 +859,29 @@ function Settings.Build(window)
     local page = Util.Create("ScrollingFrame", {Name = "UISettings", BackgroundTransparency = 1,
         Position = UDim2.fromOffset(0, Theme.PageHeading), Size = UDim2.new(1, 0, 1, -Theme.PageHeading), Visible = false,
         CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
-        ScrollBarThickness = 4, ScrollBarImageColor3 = Theme.Focus}, window.Main)
+        ScrollBarThickness = 3, ScrollBarImageColor3 = Theme.Border, ScrollingDirection = Enum.ScrollingDirection.Y}, window.Main)
     window.SettingsPage = page
+    window.SettingsRows = {}
     Util.Padding(page, Theme.Space.Small)
     Util.List(page, Theme.Space.Small)
-    Util.Label(page, "WINDOW", {LayoutOrder = 1, TextColor3 = Theme.Muted, TextSize = 11, Font = Theme.Bold})
-    Util.Label(page, "Hide / show key", {LayoutOrder = 2, Font = Theme.Medium})
-    window.KeyButton = Util.Button(page, "", {LayoutOrder = 3, BackgroundColor3 = Theme.Accent})
+
+    local shortcut, hint = row(window, "Shortcut", "Menu shortcut", "")
+    window.KeyHint = hint
+    window.KeyButton = Util.Button(shortcut, "", {Size = UDim2.fromScale(1, 1), Font = Theme.Bold,
+        TextWrapped = false, TextTruncate = Enum.TextTruncate.AtEnd})
     Util.Interactive(window, window.KeyButton)
-    window.KeyHint = Util.Label(page, "Click the key, then press a replacement. Escape cancels.",
-        {LayoutOrder = 4, TextSize = 12, TextColor3 = Theme.Muted})
-    Util.Label(page, "SESSION", {LayoutOrder = 5, TextColor3 = Theme.Muted, TextSize = 11, Font = Theme.Bold})
-    window.AntiAfkButton = Util.Button(page, "", {LayoutOrder = 6, BackgroundColor3 = Theme.Raised})
+    Settings.Capture(window, false)
+    window:Connect(window.KeyButton.Activated, function() Settings.Capture(window, not window.CapturingKey) end)
+
+    local idle = row(window, "Idle", "Anti AFK", "Keep your session active while you’re away.")
+    window.AntiAfkButton = Util.Create("TextButton", {Name = "Switch", Size = UDim2.fromOffset(68, 28),
+        AutoButtonColor = false,
+        Font = Theme.Bold, TextSize = Theme.SmallText}, idle)
+    Util.Round(window.AntiAfkButton, 14)
+    Util.Create("UIPadding", {PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10)}, window.AntiAfkButton)
+    window.AntiAfkKnob = Util.Create("Frame", {Name = "Knob", Size = UDim2.fromOffset(18, 18),
+        AnchorPoint = Vector2.new(0.5, 0.5)}, window.AntiAfkButton)
+    Util.Round(window.AntiAfkKnob, 9)
     Util.Interactive(window, window.AntiAfkButton)
     window:SetAntiAfk(true)
     window:Connect(window.AntiAfkButton.Activated, function() window:SetAntiAfk(not window.AntiAfkEnabled) end)
@@ -808,20 +889,23 @@ function Settings.Build(window)
     if player and player.Idled then
         window:Connect(player.Idled, function() window:AntiAfkPulse() end)
     end
-    Util.Label(page, "STORAGE", {LayoutOrder = 7, TextColor3 = Theme.Muted, TextSize = 11, Font = Theme.Bold})
-    window.StorageLabel = Util.Label(page, window.Persistence.Status, {LayoutOrder = 8, TextSize = 12})
-    Util.Label(page, "SCRIPT", {LayoutOrder = 9, TextColor3 = Theme.Muted, TextSize = 11, Font = Theme.Bold})
-    Util.Label(page, "Unloading removes this interface and runs your script's cleanup callback.",
-        {LayoutOrder = 10, TextSize = 12, TextColor3 = Theme.Muted})
-    window.UnloadButton = Util.Button(page, "Unload Script", {LayoutOrder = 11, BackgroundColor3 = Theme.Accent})
+    local storage, path = row(window, "Storage", "Local settings", "")
+    window.StorageLabel = path
+    window.StorageBadge = Util.Label(storage, "", {Size = UDim2.fromScale(1, 1), AutomaticSize = Enum.AutomaticSize.None,
+        TextXAlignment = Enum.TextXAlignment.Center, Font = Theme.Medium, TextSize = Theme.ControlTextSize,
+        BackgroundTransparency = 0, BackgroundColor3 = Theme.Input})
+    Util.Round(window.StorageBadge)
+    window.Persistence:RenderStatus()
+
+    local unload = row(window, "Unload", "End session", "Stop this script and close its interface.")
+    window.UnloadButton = Util.Button(unload, "Unload Script", {Size = UDim2.fromScale(1, 1),
+        BackgroundColor3 = Theme.Accent, Font = Theme.Medium})
     Util.Interactive(window, window.UnloadButton)
-    window.KeyButton.Text = window.ToggleKey.Name
-    window:Connect(window.KeyButton.Activated, function()
-        window.CapturingKey = true
-        window.KeyButton.Text = "Press a key…"
-    end)
     window:Connect(window.UnloadButton.Activated, function() window:Destroy() end)
     window:Connect(window.SettingsButton.Activated, function() window:SelectTab("Settings") end)
+    window:Connect(window.Search.Focused, function()
+        if window.CapturingKey then Settings.Capture(window, false) end
+    end)
     window:Connect(window.Input.InputBegan, function(input, processed)
         if window.InputGuard then
             local ok, allowed = pcall(window.InputGuard, input, processed)
@@ -830,9 +914,10 @@ function Settings.Build(window)
         end
         if window.CapturingKey and input.UserInputType == Enum.UserInputType.Keyboard then
             if input.KeyCode == Enum.KeyCode.Escape then
-                window.CapturingKey = false
-                window.KeyButton.Text = window.ToggleKey.Name
-            elseif Settings.ValidKey(input.KeyCode) then window:SetToggleKey(input.KeyCode) end
+                Settings.Capture(window, false)
+            elseif not processed and not window.Input:GetFocusedTextBox() and Settings.ValidKey(input.KeyCode) then
+                window:SetToggleKey(input.KeyCode)
+            end
             return
         end
         if window.OpenDropdown and Util.IsPointer(input) and not Util.Inside(window.OpenDropdown.Row, input.Position) then
@@ -1016,6 +1101,7 @@ return {
     Rule = RGB(82, 62, 72),
     Text = RGB(244, 239, 241),
     Muted = RGB(188, 177, 185),
+    Success = RGB(141, 211, 179),
     Regular = Enum.Font.SourceSans,
     Medium = Enum.Font.SourceSansSemibold,
     Bold = Enum.Font.SourceSansBold,
@@ -1250,9 +1336,8 @@ function Window:SelectTab(tab)
     if self.Destroyed then return end
     assert(tab == "Settings" or table.find(self.Tabs, tab), "Tab belongs to another window")
     self:CloseDropdown()
-    self.CapturingKey = false
+    Settings.Capture(self, false)
     for _, control in ipairs(self.Controls) do if control.CancelDrag then control:CancelDrag() end end
-    self.KeyButton.Text = self.ToggleKey.Name
     self.ActiveTab = tab
     self.Search.Text = ""
     self.Query = ""
@@ -1264,7 +1349,7 @@ function Window:CreateTab(options) return Layout.Tab(self, options) end
 function Window:SetAntiAfk(enabled)
     if self.Destroyed or type(enabled) ~= "boolean" then return false end
     self.AntiAfkEnabled = enabled
-    if self.AntiAfkButton then self.AntiAfkButton.Text = "Anti AFK: " .. (enabled and "ON" or "OFF") end
+    Settings.ShowAntiAfk(self, enabled)
     self.Persistence:MarkDirty()
     return true
 end
@@ -1306,8 +1391,8 @@ end
 function Window:SetToggleKey(key)
     if self.Destroyed then return false end
     if not Settings.ValidKey(key) then return false end
-    self.ToggleKey, self.CapturingKey = key, false
-    self.KeyButton.Text = key.Name
+    self.ToggleKey = key
+    Settings.Capture(self, false)
     self.Persistence:MarkDirty()
     return true
 end
@@ -1320,8 +1405,7 @@ function Window:SetVisible(visible)
     self.SuppressReopenClick = false
     for _, tween in pairs(self.Tweens) do tween:Cancel() end
     table.clear(self.Tweens)
-    self.CapturingKey = false
-    self.KeyButton.Text = self.ToggleKey.Name
+    Settings.Capture(self, false)
     local focused = self.Input:GetFocusedTextBox()
     if focused and focused:IsDescendantOf(self.Gui) then focused:ReleaseFocus() end
     self.Visible = visible == true
@@ -1434,11 +1518,8 @@ function Window.new(options)
     self.Persistence = Persistence.new(self, options.ConfigId)
     Layout.Build(self, options.Title or "Maroon UI")
     -- Modal participates in Roblox camera input arbitration without covering controls.
-    local modal = Instance.new("TextButton")
-    modal.Name, modal.Size = "CursorModal", UDim2.fromOffset(0, 0)
-    modal.BackgroundTransparency, modal.Text, modal.Modal, modal.Visible = 1, "", true, false
-    modal.Parent = self.Gui
-    self.CursorModal = modal
+    self.CursorModal = Util.Create("TextButton", {Name = "CursorModal", Size = UDim2.fromOffset(0, 0),
+        BackgroundTransparency = 1, Text = "", Modal = true, Visible = false}, self.Gui)
     Settings.Build(self)
     self:Connect(self.Gui.Destroying, function() self:Destroy(true) end)
     self:Connect(self.Gui:GetPropertyChangedSignal("AbsoluteSize"), function() self:Resize() end)
