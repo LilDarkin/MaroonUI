@@ -424,57 +424,173 @@ function Floating.Style(options)
     return frame
 end
 
+local function coordinate(value)
+    return type(value) == "number" and value >= 0 and value <= 1
+end
+
+function Floating.Restore(window, saved)
+    window.DashboardStates = {}
+    if type(saved) == "table" then
+        for id, state in pairs(saved) do
+            if type(id) == "string" and type(state) == "table" then
+                local clean = {collapsed=state.collapsed == true}
+                if coordinate(state.x) and coordinate(state.y) then clean.x, clean.y = state.x, state.y end
+                window.DashboardStates[id] = clean
+            end
+        end
+    end
+    for _, restore in ipairs(window.DashboardRestores or {}) do restore() end
+end
+
+-- Store the top-left corner relative to the viewport, independent of changing content height.
+local function placement(window, id, card, render, handle)
+    local parent = card.Parent
+    local state, drag, lastX, lastY
+    local initial = card.Position
+    local function bounds()
+        local size = parent.AbsoluteSize
+        local width = size.X * card.Size.X.Scale + card.Size.X.Offset
+        local height = size.Y * card.Size.Y.Scale + card.Size.Y.Offset
+        local anchor = card.AnchorPoint or Vector2.new(0,0)
+        return size, math.max(0,size.X-width), math.max(0,size.Y-height), width*anchor.X, height*anchor.Y
+    end
+    local function fit()
+        if not state or not card.Parent then return end
+        local size, dx, dy, ax, ay = bounds()
+        if size.X <= 0 or size.Y <= 0 then return end
+        local pos = initial
+        local x = state.x and math.min(dx,state.x*size.X) or math.clamp(size.X*pos.X.Scale+pos.X.Offset-ax,0,dx)
+        local y = state.y and math.min(dy,state.y*size.Y) or math.clamp(size.Y*pos.Y.Scale+pos.Y.Offset-ay,0,dy)
+        lastX, lastY = math.round(x+ax), math.round(y+ay)
+        local current = card.Position
+        if current.X.Scale ~= 0 or current.Y.Scale ~= 0 or current.X.Offset ~= lastX or current.Y.Offset ~= lastY then
+            card.Position = UDim2.fromOffset(lastX,lastY)
+        end
+    end
+    local function remember(x,y)
+        local size,dx,dy,ax,ay = bounds()
+        if size.X <= 0 or size.Y <= 0 then return end
+        state.x = math.clamp(x-ax,0,dx)/size.X
+        state.y = math.clamp(y-ay,0,dy)/size.Y
+        fit()
+        window.Persistence:MarkDirty()
+    end
+    local function restore()
+        state = window.DashboardStates[id] or {collapsed=false}
+        window.DashboardStates[id] = state
+        render(state.collapsed)
+        fit()
+    end
+    window.DashboardRestores = window.DashboardRestores or {}
+    table.insert(window.DashboardRestores,restore)
+    window.DashboardStates = window.DashboardStates or {}
+    restore()
+    window:Connect(parent:GetPropertyChangedSignal("AbsoluteSize"),fit)
+    window:Connect(card:GetPropertyChangedSignal("Size"),fit)
+    -- Specialized panels may have a UIDragDetector or a game-specific drag handler.
+    window:Connect(card:GetPropertyChangedSignal("Position"),function()
+        local p = card.Position
+        if p.X.Scale == 0 and p.Y.Scale == 0 and p.X.Offset == lastX and p.Y.Offset == lastY then return end
+        local size = parent.AbsoluteSize
+        remember(size.X*p.X.Scale+p.X.Offset,size.Y*p.Y.Scale+p.Y.Offset)
+    end)
+    if handle then
+        window:Connect(handle.InputBegan,function(event)
+            local kind = event.UserInputType
+            if kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.Touch then
+                drag = {input=event, start=event.Position, x=lastX, y=lastY}
+            end
+        end)
+        window:Connect(window.Input.InputChanged,function(event)
+            if not drag or not drag.x or (event ~= drag.input and not (drag.input.UserInputType == Enum.UserInputType.MouseButton1
+                and event.UserInputType == Enum.UserInputType.MouseMovement)) then return end
+            remember(drag.x+event.Position.X-drag.start.X,drag.y+event.Position.Y-drag.start.Y)
+        end)
+        window:Connect(window.Input.InputEnded,function(event)
+            if drag and (event == drag.input or (drag.input.UserInputType == Enum.UserInputType.MouseButton1
+                and event.UserInputType == Enum.UserInputType.MouseButton1)) then drag=nil end
+        end)
+    end
+    return function()
+        drag = nil
+        state.collapsed = not state.collapsed
+        render(state.collapsed)
+        fit()
+        window.Persistence:MarkDirty()
+    end
+end
+
+local function foldButton(window,parent,right)
+    local button = Util.Button(parent,"",{Name="Collapse",Position=UDim2.new(1,-(right or 32),0,5),
+        Size=UDim2.fromOffset(26,24),BackgroundColor3=Theme.Raised,ZIndex=8})
+    Util.Interactive(window,button,nil,true)
+    for _,side in ipairs({-1,1}) do
+        Util.Create("Frame",{Position=UDim2.fromOffset(9+side*3,11), Size=UDim2.fromOffset(8,2),
+            Rotation=side*36, BackgroundColor3=Theme.Text, ZIndex=9},button)
+    end
+    return button
+end
+
+-- Keep custom controls and live text intact, even when the helper updates its own size.
+function Floating.Attach(window,options)
+    local card = options.Frame
+    local fold = foldButton(window,card,options.FoldRight)
+    local scale = Util.Create("UIScale",{Scale=1},card)
+    local compact = Util.Button(card.Parent,"  "..options.DashboardId.."    +",{
+        Name="ExpandDashboard",Size=UDim2.fromOffset(math.min(card.Size.X.Offset,180),32),
+        BackgroundColor3=Theme.Group, TextColor3=Theme.Text, Font=Theme.Bold, ZIndex=8})
+    Util.Interactive(window,compact)
+    local function sync()
+        compact.Position = card.Position
+        compact.Visible = card.Visible and scale.Scale == 0
+    end
+    if card.AnchorPoint then compact.AnchorPoint = card.AnchorPoint end
+    window:Connect(card:GetPropertyChangedSignal("Visible"),sync)
+    window:Connect(card:GetPropertyChangedSignal("Position"),sync)
+    window:Connect(card.Destroying,function() compact:Destroy() end)
+    local toggle = placement(window,options.DashboardId,card,function(collapsed)
+        scale.Scale = collapsed and 0 or 1
+        sync()
+    end,options.DragHandle)
+    window:Connect(fold.Activated,toggle)
+    window:Connect(compact.Activated,toggle)
+end
+
 function Floating.Dashboard(window, options)
     local width = math.clamp(options.Width or 264, 180, 480)
     local card = Util.Create("Frame", {Name = options.Name or "Dashboard", Size = UDim2.fromOffset(width, 38),
         Position = options.Position or UDim2.new(1, -width-12, 0, 62), ZIndex = 4,
         Visible = options.Visible ~= false}, window.Gui)
-    local header = Util.Create("Frame", {Name = "Header", Active = true, Size = UDim2.new(1,0,0,30)}, card)
-    Util.Round(header, 7)
-    local title = label(header,12,4,width-108,options.Title or window.StatusGame,false)
-    local subtitle = label(header,width-96,4,84,"",true)
-    Floating.Style({Frame=card,Header=header,Title=title})
-    local panel = {Frame=card, Header=header, Title=title, Subtitle=subtitle, Width=width, Height=34}
-    local drag
-    local function move(x, y)
-        local bounds = window.Gui.AbsoluteSize
-        card.Position = UDim2.fromOffset(math.clamp(x,0,math.max(0,bounds.X-width)),
-            math.clamp(y,0,math.max(0,bounds.Y-card.AbsoluteSize.Y)))
-    end
-    window:Connect(header.InputBegan, function(event)
-        local kind = event.UserInputType
-        if kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.Touch then
-            drag = {input=event, start=event.Position, origin=card.AbsolutePosition-window.Gui.AbsolutePosition}
-        end
-    end)
-    window:Connect(window.Input.InputChanged, function(event)
-        if not drag or (event ~= drag.input and not (drag.input.UserInputType == Enum.UserInputType.MouseButton1
-            and event.UserInputType == Enum.UserInputType.MouseMovement)) then return end
-        local delta = event.Position-drag.start
-        move(drag.origin.X+delta.X,drag.origin.Y+delta.Y)
-    end)
-    window:Connect(window.Input.InputEnded, function(event)
-        if drag and (event == drag.input or (drag.input.UserInputType == Enum.UserInputType.MouseButton1
-            and event.UserInputType == Enum.UserInputType.MouseButton1)) then drag=nil end
-    end)
-    window:Connect(window.Gui:GetPropertyChangedSignal("AbsoluteSize"),function()
-        if card.Position.X.Scale == 0 then move(card.Position.X.Offset, card.Position.Y.Offset) end
-    end)
+    card.ClipsDescendants = true
+    local header = Util.Create("Frame", {Name="Header", Active=true, Size=UDim2.new(1,0,0,34)},card)
+    local title = label(header,23,6,width-145,options.Title or window.StatusGame,false)
+    local subtitle = label(header,width-116,6,76,"",true)
+    Floating.Style({Frame=card,Title=title})
+    header.BackgroundColor3 = Theme.Group
+    Util.Round(header,8)
+    local accent = Util.Create("Frame",{Position=UDim2.fromOffset(12,10),Size=UDim2.fromOffset(4,14),
+        BackgroundColor3=Theme.Focus},header)
+    Util.Round(accent,2)
+    title.TextSize = 16
+    subtitle.TextColor3 = Theme.Focus
+    subtitle.TextSize = 13
+    local fold = foldButton(window,header)
+    local panel = {Frame=card, Header=header, Title=title, Subtitle=subtitle, Width=width, Height=39}
+    local extra = 0
     function panel:SetVisible(visible)
         card.Visible = visible
-        if not visible then drag=nil end
     end
     function panel:SetExtraHeight(height)
-        local total = self.Height + 5 + height
-        if card.Size.Y.Offset == total then return end
-        card.Size = UDim2.fromOffset(width,total)
-        if card.Position.Y.Scale == 0 and window.Gui.AbsoluteSize.Y > 0 then
-            local bottom = math.max(0,window.Gui.AbsoluteSize.Y-total)
-            if card.Position.Y.Offset > bottom then
-                card.Position = UDim2.new(card.Position.X.Scale,card.Position.X.Offset,0,bottom)
-            end
-        end
+        extra = height
+        local total = self.Collapsed and 34 or self.Height + 8 + extra
+        if card.Size.Y.Offset ~= total then card.Size = UDim2.fromOffset(width,total) end
     end
+    local toggle = placement(window,options.Id or options.Name or options.Title or card.Name,card,function(collapsed)
+        panel.Collapsed = collapsed
+        fold.Rotation = collapsed and 180 or 0
+        panel:SetExtraHeight(extra)
+    end,header)
+    window:Connect(fold.Activated,toggle)
     function panel:AddLabel(parent,x,y,w,text,right)
         return label(parent,x,y,w,text,right)
     end
@@ -494,9 +610,9 @@ function Floating.Dashboard(window, options)
         local y = self.Height
         local field = self:AddField(name)
         local track = Util.Create("Frame", {Name=name,BackgroundColor3=Theme.Border,
-            Position=UDim2.fromOffset(12,y+22),Size=UDim2.fromOffset(width-24,4)},card)
+            Position=UDim2.fromOffset(12,y+22),Size=UDim2.fromOffset(width-24,6)},card)
         local fill = Util.Create("Frame", {Name="Fill",BackgroundColor3=color or Theme.Success,Size=UDim2.fromScale(0,1)},track)
-        Util.Round(track,2); Util.Round(fill,2)
+        Util.Round(track,3); Util.Round(fill,3)
         function field:Set(amount, maximum)
             local valid = type(amount)=="number" and type(maximum)=="number" and maximum>0
             local fraction = valid and math.clamp(amount/maximum,0,1) or 0
@@ -504,7 +620,7 @@ function Floating.Dashboard(window, options)
             fill.Size = UDim2.fromScale(fraction,1)
             fill.BackgroundColor3 = fraction <= 0.2 and tones.Danger or color or Theme.Success
         end
-        self.Height += 8
+        self.Height += 12
         self:SetExtraHeight(0)
         return field
     end
@@ -856,7 +972,7 @@ function Persistence:Flush()
         -- The subsequent write is the authoritative check that storage is usable.
         if not exists then pcall(makefolder, "MaroonUI") end
         writefile(self.Path, self.Http:JSONEncode({version = 1, toggleKey = self.Window.ToggleKey.Name, antiAfk = self.Window.AntiAfkEnabled,
-            controls = controls}))
+            controls = controls, dashboards = self.Window.DashboardStates}))
     end)
     self.Dirty = false
     if ok then self:SetStatus("Saved", self.Path)
@@ -1579,7 +1695,11 @@ end
 
 function Window:CreateTab(options) return Layout.Tab(self, options) end
 function Window:CreateDashboard(options) return Floating.Dashboard(self, options) end
-function Window:StyleFloating(options) return Floating.Style(options) end
+function Window:StyleFloating(options)
+    local frame = Floating.Style(options)
+    if options.DashboardId then Floating.Attach(self, options) end
+    return frame
+end
 function Window:Notify(options) return Floating.Notify(self, options) end
 function Window:Dismiss(id) Floating.Dismiss(self, id) end
 
@@ -1665,6 +1785,7 @@ function Window:Initialize()
     Servers.Build(self)
     self.Initializing = true
     local data = self.Persistence:Read()
+    Floating.Restore(self, data and data.dashboards)
     if data then
         if type(data.antiAfk) == "boolean" then self:SetAntiAfk(data.antiAfk) end
         if type(data.toggleKey) == "string" then
