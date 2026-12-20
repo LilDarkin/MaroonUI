@@ -5,6 +5,7 @@ local Theme = require("Theme")
 local Util = require("Util")
 local State = require("State")
 local Control = require("Control")
+local Settings = require("Settings")
 local Basic = {}
 
 function Basic.Button(section, options)
@@ -40,6 +41,44 @@ function Basic.Checkbox(section, options)
     local default = options.Default
     if default == nil then default = false end
     assert(control:SetValue(default, true), "Invalid checkbox default")
+    return control
+end
+
+function Basic.Keybind(section, options)
+    local window = section.Window
+    local control = Control.new(section, options, "Keybind", function(value)
+        if value == "None" then return value, true end
+        if type(value) ~= "string" then return nil, false end
+        if #value == 1 then
+            local digits = {"Zero","One","Two","Three","Four","Five","Six","Seven","Eight","Nine"}
+            value = tonumber(value) and digits[tonumber(value)+1] or value:upper()
+        end
+        local ok, key = pcall(function() return Enum.KeyCode[value] end)
+        if not ok or not Settings.ValidKey(key) or key.Name == "Backspace" or key.Name == "Delete" then
+            return nil, false
+        end
+        return key.Name, true
+    end)
+    control.Pressed = options.Pressed
+    control.Button = Util.Button(control.Content, "", {Size = UDim2.fromScale(1, 1), TextSize = Theme.ControlTextSize})
+    Util.Interactive(window, control.Button)
+    function control:Render()
+        local capturing = window.KeyCapture == self
+        self.Button.Text = capturing and "Press a key…" or self.Value
+        self.Button.BackgroundColor3 = capturing and Theme.Accent or Theme.Input
+    end
+    window:Connect(control.Button.Activated, function()
+        local start = window.KeyCapture ~= control
+        Settings.Capture(window, false)
+        if start then
+            window:CloseDropdown()
+            window.KeyCapture = control
+            control:Render()
+        end
+    end)
+    assert(control:SetValue(options.Default or "None", true), "Invalid shortcut")
+    window.Shortcuts = window.Shortcuts or {}
+    table.insert(window.Shortcuts, control)
     return control
 end
 
@@ -88,7 +127,7 @@ function Control.new(section, options, kind, normalize)
     local self = setmetatable({Window = window, Section = section, Kind = kind, Id = options.Id,
         Name = options.Name, Description = options.Description or "", Callback = options.Callback,
         Normalize = normalize}, Control)
-    local inline = kind == "Checkbox" or kind == "Button" or kind == "Input" and options.Mode == "Number"
+    local inline = kind == "Checkbox" or kind == "Button" or kind == "Keybind" or kind == "Input" and options.Mode == "Number"
     local row = Util.Create(kind == "Checkbox" and "TextButton" or "Frame", {Name = options.Name, BackgroundColor3 = Theme.Surface,
         Size = UDim2.new(1, 0, 0, inline and Theme.RowHeight or 0), AutomaticSize = Enum.AutomaticSize.Y,
         LayoutOrder = #section.Controls + 1}, section.Body)
@@ -97,7 +136,7 @@ function Control.new(section, options, kind, normalize)
     Util.Padding(row, Theme.ControlPadding)
     if not inline then Util.List(row, Theme.Space.Tight) end
     self.Row, self.Inline = row, inline
-    local fieldWidth = kind == "Checkbox" and 20 or kind == "Button" and 92 or 64
+    local fieldWidth = kind == "Checkbox" and 20 or (kind == "Button" or kind == "Keybind") and 92 or 64
     self.Metadata = Util.Create("Frame", {Name = "Metadata", BackgroundTransparency = 1, LayoutOrder = 1,
         Size = UDim2.new(1, inline and -fieldWidth - Theme.Space.Small or 0, 0, 0),
         AutomaticSize = Enum.AutomaticSize.Y}, row)
@@ -358,6 +397,163 @@ return function(section, options)
     assert(control:SetValue(default, true), "Invalid dropdown default")
     return control
 end
+
+end
+factories["Floating"] = function(require)
+local Theme = require("Theme")
+local Util = require("Util")
+local Floating = {}
+local tones = {Info = Theme.Focus, Success = Theme.Success, Warning = Color3.fromRGB(255, 194, 102),
+    Danger = Color3.fromRGB(255, 128, 139)}
+
+local function label(parent, x, y, width, text, right)
+    return Util.Label(parent, text, {Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(width, 22),
+        Font = Theme.Medium, TextSize = Theme.TextSize, TextWrapped = false, AutomaticSize = Enum.AutomaticSize.None,
+        TextTruncate = Enum.TextTruncate.AtEnd, TextXAlignment = right and Enum.TextXAlignment.Right or Enum.TextXAlignment.Left})
+end
+
+-- Existing game-specific layouts can keep their controls, scrolling and drag handlers.
+function Floating.Style(options)
+    local frame, header, title = options.Frame, options.Header, options.Title
+    frame.BackgroundColor3, frame.BorderSizePixel = Theme.Background, 0
+    if not frame:FindFirstChildWhichIsA("UICorner") then Util.Round(frame, 8) end
+    if not frame:FindFirstChildWhichIsA("UIStroke") then Util.Stroke(frame) end
+    if header then header.BackgroundColor3, header.BackgroundTransparency = Theme.Accent, 0 end
+    if title then title.Font, title.TextSize, title.TextColor3 = Theme.Bold, Theme.TextSize, Theme.Text end
+    if options.Text then options.Text.Font, options.Text.TextColor3 = Theme.Medium, Theme.Text end
+    return frame
+end
+
+function Floating.Dashboard(window, options)
+    local width = math.clamp(options.Width or 264, 180, 480)
+    local card = Util.Create("Frame", {Name = options.Name or "Dashboard", Size = UDim2.fromOffset(width, 38),
+        Position = options.Position or UDim2.new(1, -width-12, 0, 62), ZIndex = 4,
+        Visible = options.Visible ~= false}, window.Gui)
+    local header = Util.Create("Frame", {Name = "Header", Active = true, Size = UDim2.new(1,0,0,30)}, card)
+    Util.Round(header, 7)
+    local title = label(header,12,4,width-108,options.Title or window.StatusGame,false)
+    local subtitle = label(header,width-96,4,84,"",true)
+    Floating.Style({Frame=card,Header=header,Title=title})
+    local panel = {Frame=card, Header=header, Title=title, Subtitle=subtitle, Width=width, Height=34}
+    local drag
+    local function move(x, y)
+        local bounds = window.Gui.AbsoluteSize
+        card.Position = UDim2.fromOffset(math.clamp(x,0,math.max(0,bounds.X-width)),
+            math.clamp(y,0,math.max(0,bounds.Y-card.AbsoluteSize.Y)))
+    end
+    window:Connect(header.InputBegan, function(event)
+        local kind = event.UserInputType
+        if kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.Touch then
+            drag = {input=event, start=event.Position, origin=card.AbsolutePosition-window.Gui.AbsolutePosition}
+        end
+    end)
+    window:Connect(window.Input.InputChanged, function(event)
+        if not drag or (event ~= drag.input and not (drag.input.UserInputType == Enum.UserInputType.MouseButton1
+            and event.UserInputType == Enum.UserInputType.MouseMovement)) then return end
+        local delta = event.Position-drag.start
+        move(drag.origin.X+delta.X,drag.origin.Y+delta.Y)
+    end)
+    window:Connect(window.Input.InputEnded, function(event)
+        if drag and (event == drag.input or (drag.input.UserInputType == Enum.UserInputType.MouseButton1
+            and event.UserInputType == Enum.UserInputType.MouseButton1)) then drag=nil end
+    end)
+    window:Connect(window.Gui:GetPropertyChangedSignal("AbsoluteSize"),function()
+        if card.Position.X.Scale == 0 then move(card.Position.X.Offset, card.Position.Y.Offset) end
+    end)
+    function panel:SetVisible(visible)
+        card.Visible = visible
+        if not visible then drag=nil end
+    end
+    function panel:SetExtraHeight(height)
+        local total = self.Height + 5 + height
+        if card.Size.Y.Offset == total then return end
+        card.Size = UDim2.fromOffset(width,total)
+        if card.Position.Y.Scale == 0 and window.Gui.AbsoluteSize.Y > 0 then
+            local bottom = math.max(0,window.Gui.AbsoluteSize.Y-total)
+            if card.Position.Y.Offset > bottom then
+                card.Position = UDim2.new(card.Position.X.Scale,card.Position.X.Offset,0,bottom)
+            end
+        end
+    end
+    function panel:AddLabel(parent,x,y,w,text,right)
+        return label(parent,x,y,w,text,right)
+    end
+    function panel:AddField(name, value)
+        local left = math.floor((width-24)*0.55)
+        local field = {Name=label(card,12,self.Height,left,name,false),
+            Value=label(card,12+left,self.Height,width-24-left,value or "—",true)}
+        field.Name.TextColor3 = Theme.Muted
+        function field:Set(text, color)
+            self.Value.Text, self.Value.TextColor3 = tostring(text or "—"), color or Theme.Text
+        end
+        self.Height += 25
+        self:SetExtraHeight(0)
+        return field
+    end
+    function panel:AddMeter(name, color)
+        local y = self.Height
+        local field = self:AddField(name)
+        local track = Util.Create("Frame", {Name=name,BackgroundColor3=Theme.Border,
+            Position=UDim2.fromOffset(12,y+22),Size=UDim2.fromOffset(width-24,4)},card)
+        local fill = Util.Create("Frame", {Name="Fill",BackgroundColor3=color or Theme.Success,Size=UDim2.fromScale(0,1)},track)
+        Util.Round(track,2); Util.Round(fill,2)
+        function field:Set(amount, maximum)
+            local valid = type(amount)=="number" and type(maximum)=="number" and maximum>0
+            local fraction = valid and math.clamp(amount/maximum,0,1) or 0
+            self.Value.Text = valid and string.format("%d / %d",math.ceil(amount),math.ceil(maximum)) or "—"
+            fill.Size = UDim2.fromScale(fraction,1)
+            fill.BackgroundColor3 = fraction <= 0.2 and tones.Danger or color or Theme.Success
+        end
+        self.Height += 8
+        self:SetExtraHeight(0)
+        return field
+    end
+    return panel
+end
+
+local function arrange(stack)
+    for i, notice in ipairs(stack) do
+        notice.Frame.Position = UDim2.new(0.5,0,0,52+(i-1)*74)
+    end
+end
+
+function Floating.Dismiss(window,id)
+    local stack = window.Notices
+    if not stack or window.Destroyed then return end
+    for i = #stack,1,-1 do
+        if stack[i].Id == id then table.remove(stack,i).Frame:Destroy() end
+    end
+    arrange(stack)
+end
+
+function Floating.Notify(window, options)
+    if window.Destroyed then return end
+    window.Notices = window.Notices or {}
+    local stack = window.Notices
+    local id = options.Id or {}
+    Floating.Dismiss(window,id)
+    if #stack >= 3 then Floating.Dismiss(window,stack[1].Id) end
+    local frame = Util.Create("Frame",{Name="Notification",AnchorPoint=Vector2.new(0.5,0),
+        Size=UDim2.new(1,-24,0,68),ZIndex=20},window.Gui)
+    Util.Create("UISizeConstraint",{MaxSize=Vector2.new(352,68)},frame)
+    Floating.Style({Frame=frame})
+    local color = tones[options.Tone] or tones.Info
+    Util.Create("Frame",{BackgroundColor3=color,Position=UDim2.fromOffset(0,10),Size=UDim2.fromOffset(3,48)},frame)
+    Util.Label(frame,options.Title or window.StatusGame,{Position=UDim2.fromOffset(13,5),Font=Theme.Bold,
+        TextColor3=color,Size=UDim2.new(1,-26,0,18),AutomaticSize=Enum.AutomaticSize.None,
+        TextTruncate=Enum.TextTruncate.AtEnd,TextWrapped=false})
+    Util.Label(frame,options.Text or "",{Position=UDim2.fromOffset(13,23),Size=UDim2.new(1,-26,0,40),
+        TextSize=Theme.TextSize,TextTruncate=Enum.TextTruncate.AtEnd,AutomaticSize=Enum.AutomaticSize.None})
+    local entry = {Id=id,Frame=frame}
+    table.insert(stack,entry)
+    arrange(stack)
+    task.delay(math.clamp(options.Duration or 4,1,60),function()
+        if not window.Destroyed and table.find(stack,entry) then Floating.Dismiss(window,id) end
+    end)
+    return id
+end
+
+return Floating
 
 end
 factories["Layout"] = function(require)
@@ -718,6 +914,7 @@ end
 function Section:AddButton(options) return Basic.Button(self, options) end
 function Section:AddCheckbox(options) return Basic.Checkbox(self, options) end
 function Section:AddInput(options) return Basic.Input(self, options) end
+function Section:AddKeybind(options) return Basic.Keybind(self, options) end
 function Section:AddSlider(options) return Slider(self, options) end
 function Section:AddDropdown(options) return Dropdown(self, options) end
 
@@ -835,6 +1032,9 @@ function Settings.Reflow(window, width)
 end
 
 function Settings.Capture(window, active)
+    local previous = window.KeyCapture
+    window.KeyCapture = nil
+    if previous then previous:Render() end
     window.CapturingKey = active
     window.KeyButton.Text = active and "Press a key…" or window.ToggleKey.Name
     window.KeyButton.BackgroundColor3 = active and Theme.Accent or Theme.Input
@@ -904,7 +1104,7 @@ function Settings.Build(window)
     window:Connect(window.UnloadButton.Activated, function() window:Destroy() end)
     window:Connect(window.SettingsButton.Activated, function() window:SelectTab("Settings") end)
     window:Connect(window.Search.Focused, function()
-        if window.CapturingKey then Settings.Capture(window, false) end
+        if window.CapturingKey or window.KeyCapture then Settings.Capture(window, false) end
     end)
     window:Connect(window.Input.InputBegan, function(input, processed)
         if window.InputGuard then
@@ -912,10 +1112,37 @@ function Settings.Build(window)
             if not ok then warn("[MaroonUI] InputGuard failed: " .. tostring(allowed)) end
             if not ok or allowed == false then return end
         end
+        if window.KeyCapture and input.UserInputType == Enum.UserInputType.Keyboard then
+            local key, control = input.KeyCode, window.KeyCapture
+            if key == Enum.KeyCode.Escape then
+                Settings.Capture(window, false)
+            elseif not processed and not window.Input:GetFocusedTextBox() and Settings.ValidKey(key) then
+                local clear = key.Name == "Backspace" or key.Name == "Delete"
+                if not clear and key == window.ToggleKey then
+                    control.Button.Text = "Menu key"
+                    return
+                end
+                for _, other in ipairs(window.Shortcuts) do
+                    if other ~= control and other.Value == key.Name then
+                        control.Button.Text = "Key in use"
+                        return
+                    end
+                end
+                Settings.Capture(window, false)
+                control:SetValue(clear and "None" or key.Name)
+            end
+            return
+        end
         if window.CapturingKey and input.UserInputType == Enum.UserInputType.Keyboard then
             if input.KeyCode == Enum.KeyCode.Escape then
                 Settings.Capture(window, false)
             elseif not processed and not window.Input:GetFocusedTextBox() and Settings.ValidKey(input.KeyCode) then
+                for _, control in ipairs(window.Shortcuts or {}) do
+                    if control.Value == input.KeyCode.Name then
+                        window.KeyButton.Text = "Key in use"
+                        return
+                    end
+                end
                 window:SetToggleKey(input.KeyCode)
             end
             return
@@ -924,7 +1151,12 @@ function Settings.Build(window)
             window:CloseDropdown()
         end
         if processed or window.Input:GetFocusedTextBox() then return end
-        if input.KeyCode == window.ToggleKey then window:SetVisible(not window.Visible) end
+        if input.KeyCode == window.ToggleKey then window:SetVisible(not window.Visible); return end
+        if window.Initialized and window.Shortcuts and input.UserInputType == Enum.UserInputType.Keyboard then
+            for _, control in ipairs(window.Shortcuts) do
+                if control.Value == input.KeyCode.Name then window:Invoke(control.Pressed, input.KeyCode); return end
+            end
+        end
     end)
 end
 
@@ -1249,6 +1481,7 @@ local Persistence = require("Persistence")
 local Theme = require("Theme")
 local Drag = require("Drag")
 local Servers = require("Servers")
+local Floating = require("Floating")
 local Window = {}
 Window.__index = Window
 
@@ -1345,6 +1578,10 @@ function Window:SelectTab(tab)
 end
 
 function Window:CreateTab(options) return Layout.Tab(self, options) end
+function Window:CreateDashboard(options) return Floating.Dashboard(self, options) end
+function Window:StyleFloating(options) return Floating.Style(options) end
+function Window:Notify(options) return Floating.Notify(self, options) end
+function Window:Dismiss(id) Floating.Dismiss(self, id) end
 
 function Window:SetAntiAfk(enabled)
     if self.Destroyed or type(enabled) ~= "boolean" then return false end
