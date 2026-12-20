@@ -1280,8 +1280,8 @@ local function acquireCursor(window)
             if not cursorInput.MouseIconEnabled then cursorInput.MouseIconEnabled = true end
         end
         showCursor()
-        -- Run after the default camera so first-person camera scripts cannot relock it.
-        cursorRunService:BindToRenderStep(cursorStepName, Enum.RenderPriority.Camera.Value + 1, showCursor)
+        -- Some games relock after the default camera. Release the pointer after those updates.
+        cursorRunService:BindToRenderStep(cursorStepName, Enum.RenderPriority.Last.Value, showCursor)
     end
     cursorOwners[window] = true
 end
