@@ -1603,34 +1603,45 @@ Window.__index = Window
 
 -- A shared lease prevents one window from locking the mouse while another is open.
 local cursorOwners = {}
-local cursorInput, cursorRunService, previousMouseBehavior, previousMouseIcon
+local restoreCursor
 local cursorStepName = "MaroonUI_Cursor_" .. tostring({}):gsub("[^%w]", "")
 local function releaseCursor(window)
     if not cursorOwners[window] then return end
     cursorOwners[window] = nil
     if next(cursorOwners) then return end
-    cursorRunService:UnbindFromRenderStep(cursorStepName)
-    cursorInput.MouseBehavior = previousMouseBehavior
-    cursorInput.MouseIconEnabled = previousMouseIcon
-    cursorInput, cursorRunService = nil, nil
+    restoreCursor()
+    restoreCursor = nil
 end
 
 local function acquireCursor(window)
     if cursorOwners[window] then return end
     if not next(cursorOwners) then
-        cursorInput = window.Input
-        cursorRunService = game:GetService("RunService")
-        previousMouseBehavior = cursorInput.MouseBehavior
-        previousMouseIcon = cursorInput.MouseIconEnabled
+        local input = window.Input
+        local runService = game:GetService("RunService")
+        local previousIcon, previousIconEnabled = input.MouseIcon, input.MouseIconEnabled
+        local previousBehavior
         local function showCursor()
-            if cursorInput.MouseBehavior ~= Enum.MouseBehavior.Default then
-                cursorInput.MouseBehavior = Enum.MouseBehavior.Default
+            -- A custom image can be transparent even when the mouse icon is enabled.
+            if input.MouseIcon ~= "" then input.MouseIcon = "" end
+            if not input.MouseIconEnabled then input.MouseIconEnabled = true end
+            -- Let the camera own right-drags. Never save a temporary drag lock on open.
+            if input:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then return end
+            previousBehavior = previousBehavior or input.MouseBehavior
+            if input.MouseBehavior ~= Enum.MouseBehavior.Default then
+                input.MouseBehavior = Enum.MouseBehavior.Default
             end
-            if not cursorInput.MouseIconEnabled then cursorInput.MouseIconEnabled = true end
+        end
+        restoreCursor = function()
+            runService:UnbindFromRenderStep(cursorStepName)
+            if previousBehavior and input.MouseBehavior == Enum.MouseBehavior.Default then
+                input.MouseBehavior = previousBehavior
+            end
+            if input.MouseIcon == "" then input.MouseIcon = previousIcon end
+            input.MouseIconEnabled = previousIconEnabled
         end
         showCursor()
         -- Some games relock after the default camera. Release the pointer after those updates.
-        cursorRunService:BindToRenderStep(cursorStepName, Enum.RenderPriority.Last.Value, showCursor)
+        runService:BindToRenderStep(cursorStepName, Enum.RenderPriority.Last.Value, showCursor)
     end
     cursorOwners[window] = true
 end
