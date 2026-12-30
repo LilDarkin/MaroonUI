@@ -8,7 +8,23 @@ local Control = require("Control")
 local Settings = require("Settings")
 local Basic = {}
 
+function Basic.Info(section, options)
+    local control = Control.new(section, {Name = options.Name, Description = options.Description or options.Text},
+        "Info", function() return nil, false end)
+    if options.ActionText and options.Callback then
+        control.Title.Size = UDim2.new(1, -72, 0, 26)
+        local action = Util.Button(control.Title, options.ActionText, {
+            Position = UDim2.new(1, 4, 0, 0), Size = UDim2.fromOffset(68, 26), TextSize = Theme.SmallText})
+        Util.Interactive(control.Window, action)
+        control.Window:Connect(action.Activated, function() control.Window:Invoke(options.Callback) end)
+        control.Button = action
+    end
+    function control:SetText(text) self.DescriptionLabel.Text = tostring(text) end
+    return control
+end
+
 function Basic.Button(section, options)
+    if options.Text and options.Text:lower() == "info" then return Basic.Info(section, options) end
     assert(not options.Id, "Buttons do not persist values")
     local control = Control.new(section, options, "Button", function() return nil, false end)
     control.Button = Util.Button(control.Content, options.Text or options.Name,
@@ -36,16 +52,33 @@ function Basic.Checkbox(section, options)
         self.Indicator.Text = self.Value and "✓" or ""
     end
     Util.Interactive(control.Window, control.Button, nil, true)
-    local function toggle() control:SetValue(not control.Value) end
+    local function toggle(input)
+        if input and input.Position and Util.IsPointer(input) then
+            if control.Help and control.Help.Visible and Util.Inside(control.Help, input.Position) then return end
+            if control.Keybind and Util.Inside(control.Keybind.Button, input.Position) then return end
+        end
+        control:SetValue(not control.Value)
+    end
     control.Window:Connect(control.Button.Activated, toggle)
     local default = options.Default
     if default == nil then default = false end
     assert(control:SetValue(default, true), "Invalid checkbox default")
+    if options.Keybind then
+        local binding = type(options.Keybind) == "string" and {Default = options.Keybind} or table.clone(options.Keybind)
+        binding.Toggle = control
+        Basic.Keybind(section, binding)
+    end
     return control
 end
 
 function Basic.Keybind(section, options)
     local window = section.Window
+    local host = options.Toggle
+    if host then
+        options = table.clone(options)
+        options.Name = options.Name or host.Name .. " shortcut"
+        options.Id = options.Id or (host.Id and host.Id .. ".key")
+    end
     local control = Control.new(section, options, "Keybind", function(value)
         if value == "None" then return value, true end
         if type(value) ~= "string" then return nil, false end
@@ -58,13 +91,17 @@ function Basic.Keybind(section, options)
             return nil, false
         end
         return key.Name, true
-    end)
+    end, host)
     control.Pressed = options.Pressed
+    if host and not control.Pressed then
+        control.Pressed = function() host:SetValue(not host:GetValue()) end
+    end
     control.Button = Util.Button(control.Content, "", {Size = UDim2.fromScale(1, 1), TextSize = Theme.ControlTextSize})
     Util.Interactive(window, control.Button)
     function control:Render()
         local capturing = window.KeyCapture == self
-        self.Button.Text = capturing and "Press a key…" or self.Value
+        self.Button.Text = capturing and (host and "Key…" or "Press a key…") or self.Value
+        self.Button.TextTruncate = Enum.TextTruncate.AtEnd
         self.Button.BackgroundColor3 = capturing and Theme.Accent or Theme.Input
     end
     window:Connect(control.Button.Activated, function()
@@ -114,10 +151,11 @@ end
 factories["Control"] = function(require)
 local Theme = require("Theme")
 local Util = require("Util")
+local Help = require("Help")
 local Control = {}
 Control.__index = Control
 
-function Control.new(section, options, kind, normalize)
+function Control.new(section, options, kind, normalize, host)
     local window = section.Window
     assert(not window.Destroyed, "Window is destroyed")
     assert(not window.Initialized, "Register controls before Initialize()")
@@ -127,6 +165,18 @@ function Control.new(section, options, kind, normalize)
     local self = setmetatable({Window = window, Section = section, Kind = kind, Id = options.Id,
         Name = options.Name, Description = options.Description or "", Callback = options.Callback,
         Normalize = normalize}, Control)
+    if host then
+        assert(host.Section == section and host.Kind == "Checkbox" and not host.Keybind, "Expected an unbound checkbox in this section")
+        host.Keybind = self
+        host.Metadata.Size = UDim2.new(1, -92, 0, 0)
+        self.Row = host.Row
+        self.Content = Util.Create("Frame", {Name = "Shortcut", BackgroundTransparency = 1,
+            AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -30, 0.5, 0),
+            Size = UDim2.fromOffset(58, Theme.FieldHeight)}, host.Row)
+        table.insert(window.Controls, self)
+        if self.Id then window.Ids[self.Id] = self end
+        return self
+    end
     local inline = kind == "Checkbox" or kind == "Button" or kind == "Keybind" or kind == "Input" and options.Mode == "Number"
     local row = Util.Create(kind == "Checkbox" and "TextButton" or "Frame", {Name = options.Name, BackgroundColor3 = Theme.Surface,
         Size = UDim2.new(1, 0, 0, inline and Theme.RowHeight or 0), AutomaticSize = Enum.AutomaticSize.Y,
@@ -140,12 +190,34 @@ function Control.new(section, options, kind, normalize)
     self.Metadata = Util.Create("Frame", {Name = "Metadata", BackgroundTransparency = 1, LayoutOrder = 1,
         Size = UDim2.new(1, inline and -fieldWidth - Theme.Space.Small or 0, 0, 0),
         AutomaticSize = Enum.AutomaticSize.Y}, row)
-    Util.List(self.Metadata, 0)
+    local info = kind == "Info"
+    if info then
+        row.BackgroundTransparency = 1
+        Util.List(self.Metadata, 2)
+        Util.Create("UIPadding", {PaddingLeft = UDim.new(0, 9)}, self.Metadata)
+    end
     self.Title = Util.Label(self.Metadata, options.Name, {Font = Theme.Bold, TextSize = Theme.ControlTextSize,
-        Size = UDim2.new(1, 0, 0, 14), LayoutOrder = 1})
+        TextColor3 = info and Theme.Focus or Theme.Text,
+        Size = UDim2.new(1, not info and self.Description ~= "" and -30 or 0, 0, 18), LayoutOrder = 1})
     self.DescriptionLabel = Util.Label(self.Metadata, self.Description, {TextColor3 = Theme.Muted,
-        TextSize = Theme.SmallText, Size = UDim2.new(1, 0, 0, 14), LayoutOrder = 2, Visible = self.Description ~= ""})
-    if inline and self.Description == "" then
+        TextSize = Theme.ControlTextSize, Size = UDim2.new(1, 0, 0, info and 14 or 0),
+        AutomaticSize = info and Enum.AutomaticSize.Y or Enum.AutomaticSize.None, LayoutOrder = 2, Visible = info})
+    if info then
+        local stripe = Util.Create("Frame", {BackgroundColor3 = Theme.Focus, Size = UDim2.fromOffset(2, 16),
+            Position = UDim2.fromOffset(-9, 1)}, self.Title)
+        Util.Round(stripe, 1)
+    elseif self.Description ~= "" then
+        Help.Attach(self)
+    else
+        window:Connect(self.DescriptionLabel:GetPropertyChangedSignal("Text"), function()
+            if not self.Help and self.DescriptionLabel.Text ~= "" then
+                self.Description = self.DescriptionLabel.Text
+                self.Title.Size = UDim2.new(1, -30, 0, 18)
+                Help.Attach(self)
+            end
+        end)
+    end
+    if inline then
         self.Metadata.Position = UDim2.fromScale(0, 0.5)
         self.Metadata.AnchorPoint = Vector2.new(0, 0.5)
     end
@@ -153,9 +225,9 @@ function Control.new(section, options, kind, normalize)
         Size = inline and UDim2.fromOffset(fieldWidth, kind == "Checkbox" and 20 or Theme.FieldHeight)
             or UDim2.new(1, 0, 0, Theme.FieldHeight),
         Position = inline and UDim2.new(1, -fieldWidth, 0.5, 0) or UDim2.new(),
-        AnchorPoint = Vector2.new(0, inline and 0.5 or 0)}, row)
+        AnchorPoint = Vector2.new(0, inline and 0.5 or 0), Visible = not info}, row)
     table.insert(section.Controls, self)
-    table.insert(window.Controls, self)
+    if not info then table.insert(window.Controls, self) end
     if self.Id then window.Ids[self.Id] = self end
     return self
 end
@@ -672,6 +744,95 @@ end
 return Floating
 
 end
+factories["Help"] = function(require)
+local Theme = require("Theme")
+local Util = require("Util")
+local Help = {}
+
+local function place(window)
+    local control = window.HelpOwner
+    if not control then return end
+    local icon, tip = control.Help, window.HelpPopup
+    local screen, pos = window.Gui.AbsoluteSize, icon.AbsolutePosition
+    local width = math.min(278, math.max(1, screen.X - 16))
+    local height = math.min(math.max(50, window.HelpText.AbsoluteSize.Y + 20), math.max(50, screen.Y * 0.4))
+    local x = math.clamp(pos.X + icon.AbsoluteSize.X - width, 8, math.max(8, screen.X - width - 8))
+    local y = pos.Y + icon.AbsoluteSize.Y + 5
+    if y + height > screen.Y - 8 then y = pos.Y - height - 5 end
+    tip.Size = UDim2.fromOffset(width, height)
+    tip.Position = UDim2.fromOffset(x, math.max(8, y))
+end
+
+local function build(window)
+    local tip = Util.Create("ScrollingFrame", {Name = "FieldHelp", Visible = false, ZIndex = 100,
+        BackgroundColor3 = Theme.Input, ScrollBarThickness = 3, ScrollBarImageColor3 = Theme.Focus,
+        CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingDirection = Enum.ScrollingDirection.Y}, window.Gui)
+    Util.Round(tip, 7)
+    Util.Stroke(tip, Theme.Rule)
+    window.HelpPopup = tip
+    window.HelpText = Util.Label(tip, "", {Position = UDim2.fromOffset(10, 8),
+        Size = UDim2.new(1, -22, 0, 16), TextSize = Theme.ControlTextSize})
+    window:Connect(window.HelpText:GetPropertyChangedSignal("AbsoluteSize"), function() place(window) end)
+    function window:HideHelp()
+        self.HelpOwner, self.HelpPinned = nil, false
+        tip.Visible = false
+    end
+end
+
+function Help.Dismiss(window, input)
+    local owner = window.HelpOwner
+    if not owner then return end
+    if input.KeyCode == Enum.KeyCode.Escape or (Util.IsPointer(input)
+        and not Util.Inside(owner.Help, input.Position) and not Util.Inside(window.HelpPopup, input.Position)) then
+        window:HideHelp()
+    end
+end
+
+function Help.Attach(control)
+    local window = control.Window
+    if not window.HelpPopup then build(window) end
+    local icon = Util.Button(control.Metadata, "", {Name = "Help", BackgroundTransparency = 1,
+        AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.fromScale(1, 0.5), Size = UDim2.fromOffset(30, 30)})
+    control.Help = icon
+    local badge = Util.Label(icon, "!", {Size = UDim2.fromOffset(16, 16), Position = UDim2.fromOffset(7, 7),
+        TextXAlignment = Enum.TextXAlignment.Center, Font = Theme.Bold, TextColor3 = Theme.Focus,
+        AutomaticSize = Enum.AutomaticSize.None})
+    Util.Round(badge, 8)
+    Util.Stroke(badge, Theme.Focus)
+    local function show(pinned)
+        if control.Description == "" then return end
+        window.HelpOwner, window.HelpPinned = control, pinned
+        window.HelpText.Text = control.Description
+        window.HelpPopup.CanvasPosition = Vector2.new(0, 0)
+        place(window)
+        window.HelpPopup.Visible = true
+    end
+    window:Connect(icon.MouseEnter, function()
+        if not window.HelpPinned and (window.Input.MouseEnabled or not window.Input.TouchEnabled) then show(false) end
+    end)
+    window:Connect(icon.MouseLeave, function()
+        if window.HelpOwner == control and not window.HelpPinned then window:HideHelp() end
+    end)
+    window:Connect(icon.Activated, function()
+        if window.HelpOwner == control and window.HelpPinned then window:HideHelp() else show(true) end
+    end)
+    window:Connect(icon:GetPropertyChangedSignal("AbsolutePosition"), function()
+        if window.HelpOwner == control then window:HideHelp() end
+    end)
+    if not control.DescriptionLabel then return end
+    window:Connect(control.DescriptionLabel:GetPropertyChangedSignal("Text"), function()
+        control.Description = control.DescriptionLabel.Text
+        icon.Visible = control.Description ~= ""
+        control.Title.Size = UDim2.new(1, icon.Visible and -30 or 0, 0, 18)
+        if window.HelpOwner == control then
+            if icon.Visible then show(window.HelpPinned) else window:HideHelp() end
+        end
+    end)
+end
+return Help
+
+end
 factories["Layout"] = function(require)
 local Theme = require("Theme")
 local Util = require("Util")
@@ -744,7 +905,7 @@ function Layout.Reflow(window)
         for _, section in ipairs(tab.Sections) do
             local found = false
             for _, control in ipairs(section.Controls) do
-                local text = (control.Name .. " " .. control.Description):lower()
+                local text = (control.Name .. " " .. control.DescriptionLabel.Text):lower()
                 local show = not searching or text:find(window.Query, 1, true) ~= nil
                 control.Row.Visible = show
                 if show then found = true; matches += 1 end
@@ -882,7 +1043,7 @@ return Layout
 end
 factories["Library"] = function(require)
 local Window = require("Window")
-local Library = {Version = "1.1.0", Theme = table.freeze(require("Theme"))}
+local Library = {Version = "1.2.0", Theme = table.freeze(require("Theme"))}
 
 function Library:CreateWindow(options)
     return Window.new(options)
@@ -985,12 +1146,120 @@ end
 return Persistence
 
 end
+factories["Prioritization"] = function(require)
+local Theme = require("Theme")
+local Util = require("Util")
+local State = require("State")
+local Control = require("Control")
+
+return function(section, options)
+    local items = State.Options(options.Options)
+    assert(#items > 0, "Prioritization needs at least one option")
+    local index = {}
+    for i, item in ipairs(items) do index[item] = i end
+    local control = Control.new(section, options, "Prioritization", function(value)
+        if type(value) ~= "table" then return nil, false end
+        local order, seen = {}, {}
+        local function append(item)
+            if index[item] and not seen[item] then
+                table.insert(order, item)
+                seen[item] = true
+            end
+        end
+        for _, item in ipairs(value) do append(item) end
+        for _, item in ipairs(items) do append(item) end
+        return order, true
+    end)
+    if options.LegacyIds then
+        function control:Restore(data, all)
+            if data then Control.Restore(self, data); return end
+            local order, ranks = table.clone(items), {}
+            for i, item in ipairs(items) do
+                local old = all and all[options.LegacyIds[i]]
+                ranks[item] = type(old) == "table" and State.Finite(old.value) and old.value or i
+            end
+            table.sort(order, function(a,b)
+                if ranks[a] == ranks[b] then return index[a] < index[b] end
+                return ranks[a] < ranks[b]
+            end)
+            self:SetValue(order, true)
+        end
+    end
+    local window = control.Window
+    local button = Util.Button(control.Content, "", {Size = UDim2.new(1,0,0,32), BackgroundColor3 = Theme.Input})
+    Util.Interactive(window, button)
+    control.Button = button
+    local caption = Util.Label(button, "", {Position = UDim2.fromOffset(8,0), Size = UDim2.new(1,-35,1,0),
+        TextSize = Theme.ControlTextSize, TextTruncate = Enum.TextTruncate.AtEnd, TextWrapped = false,
+        AutomaticSize = Enum.AutomaticSize.None})
+    local arrow = Util.Chevron(button, UDim2.new(1,-18,0.5,0))
+    local list = Util.Create("ScrollingFrame", {Name = "Ranks", Visible = false, Position = UDim2.fromOffset(0,36),
+        Size = UDim2.new(1,0,0,math.min(#items,5)*46), CanvasSize = UDim2.fromOffset(0,#items*46),
+        BackgroundTransparency = 1, ScrollBarThickness = 3, ScrollBarImageColor3 = Theme.Focus,
+        ScrollingDirection = Enum.ScrollingDirection.Y}, control.Content)
+    control.Rows = {}
+    function control:Move(from, to)
+        if not items[from] or not items[to] or from == to then return false end
+        local order = self:GetValue()
+        table.insert(order, to, table.remove(order, from))
+        return self:SetValue(order)
+    end
+    for i = 1, #items do
+        local row = Util.Create("Frame", {BackgroundColor3 = Theme.Input, Position = UDim2.fromOffset(0,(i-1)*46),
+            Size = UDim2.new(1,-4,0,44)}, list)
+        Util.Round(row)
+        Util.Label(row, tostring(i), {Size = UDim2.fromOffset(24,44), TextColor3 = Theme.Focus,
+            Font = Theme.Bold, TextXAlignment = Enum.TextXAlignment.Center, AutomaticSize = Enum.AutomaticSize.None})
+        local label = Util.Label(row, "", {Position = UDim2.fromOffset(25,0), Size = UDim2.new(1,-116,1,0),
+            AutomaticSize = Enum.AutomaticSize.None, TextTruncate = Enum.TextTruncate.AtEnd, TextSize = Theme.ControlTextSize})
+        local function action(symbol, delta, offset)
+            local move = Util.Button(row,symbol,{Position = UDim2.new(1,offset,0,0), Size = UDim2.fromOffset(44,44),
+                TextSize = 20, TextColor3 = items[i+delta] and Theme.Text or Theme.Border, Selectable = items[i+delta] ~= nil})
+            if items[i+delta] then
+                Util.Interactive(window,move)
+                window:Connect(move.Activated,function()
+                    if control:Move(i,i+delta) then
+                        local y = list.CanvasPosition.Y
+                        local top = (i+delta-1)*46
+                        list.CanvasPosition = Vector2.new(0,math.clamp(y,top+46-list.Size.Y.Offset,top))
+                    end
+                end)
+            end
+            return move
+        end
+        control.Rows[i] = {Label=label, Up=action("↑",-1,-89), Down=action("↓",1,-44)}
+    end
+    function control:Render()
+        caption.Text = list.Visible and "Highest priority first" or table.concat(self.Value,"  ›  ")
+        for i, row in ipairs(self.Rows) do row.Label.Text = self.Value[i] end
+        arrow.Rotation = list.Visible and 180 or 0
+        self.Content.Size = UDim2.new(1,0,0,list.Visible and 36 + list.Size.Y.Offset or 32)
+    end
+    function control:Close()
+        list.Visible = false
+        if window.OpenDropdown == self then window.OpenDropdown = nil end
+        self:Render()
+    end
+    window:Connect(button.Activated,function()
+        if list.Visible then control:Close(); return end
+        window:CloseDropdown()
+        window.OpenDropdown = control
+        list.Visible = true
+        list.CanvasPosition = Vector2.new(0,0)
+        control:Render()
+    end)
+    assert(control:SetValue(options.Default or items,true), "Invalid priority order")
+    return control
+end
+
+end
 factories["Section"] = function(require)
 local Theme = require("Theme")
 local Util = require("Util")
 local Basic = require("Basic")
 local Slider = require("Slider")
 local Dropdown = require("Dropdown")
+local Prioritization = require("Prioritization")
 local Section = {}
 Section.__index = Section
 
@@ -1028,6 +1297,8 @@ function Section.new(tab, options)
 end
 
 function Section:AddButton(options) return Basic.Button(self, options) end
+function Section:AddInfo(options) return Basic.Info(self, options) end
+function Section:AddPrioritization(options) return Prioritization(self, options) end
 function Section:AddCheckbox(options) return Basic.Checkbox(self, options) end
 function Section:AddInput(options) return Basic.Input(self, options) end
 function Section:AddKeybind(options) return Basic.Keybind(self, options) end
@@ -1047,7 +1318,7 @@ function Servers.Build(window)
     local busy = false
     section:AddDropdown({Id = '__maroon_server_priority', Name = 'Server preference', Default = priority,
         Options = {'Low players', 'High players', 'Low ping'}, Callback = function(value) priority = value end})
-    local info = section:AddButton({Name = 'Server status', Text = 'Info', Description = 'Choose a server action.', Callback = function() end})
+    local info = section:AddInfo({Name = 'Server status', Description = 'Choose a server action.'})
     local function status(message)
         if not window.Destroyed then info.DescriptionLabel.Text = message end
     end
@@ -1111,6 +1382,7 @@ end
 factories["Settings"] = function(require)
 local Theme = require("Theme")
 local Util = require("Util")
+local Help = require("Help")
 local Settings = {}
 local actionWidth = 108
 
@@ -1123,10 +1395,10 @@ local function row(window, name, title, description)
     local flow = Util.List(frame, Theme.Space.Medium)
     local text = Util.Create("Frame", {Name = "Details", LayoutOrder = 1, BackgroundTransparency = 1,
         AutomaticSize = Enum.AutomaticSize.Y, Size = UDim2.new(1, 0, 0, 0)}, frame)
-    Util.List(text, 3)
-    Util.Label(text, title, {LayoutOrder = 1, Font = Theme.Bold, TextSize = 15})
+    local label = Util.Label(text, title, {Size = UDim2.new(1,-30,0,24), Font = Theme.Bold, TextSize = 15})
     local detail = Util.Label(text, description, {LayoutOrder = 2, TextColor3 = Theme.Muted,
-        TextSize = Theme.ControlTextSize})
+        TextSize = Theme.ControlTextSize, Visible = false, AutomaticSize = Enum.AutomaticSize.None, Size = UDim2.new()})
+    Help.Attach({Window=window, Metadata=text, Title=label, DescriptionLabel=detail, Description=description})
     local action = Util.Create("Frame", {Name = "Action", LayoutOrder = 2, BackgroundTransparency = 1,
         Size = UDim2.fromOffset(actionWidth, 30)}, frame)
     table.insert(window.SettingsRows, {Flow = flow, Details = text})
@@ -1223,6 +1495,7 @@ function Settings.Build(window)
         if window.CapturingKey or window.KeyCapture then Settings.Capture(window, false) end
     end)
     window:Connect(window.Input.InputBegan, function(input, processed)
+        Help.Dismiss(window, input)
         if window.InputGuard then
             local ok, allowed = pcall(window.InputGuard, input, processed)
             if not ok then warn("[MaroonUI] InputGuard failed: " .. tostring(allowed)) end
@@ -1685,6 +1958,7 @@ function Window:Tween(object, properties)
 end
 
 function Window:CloseDropdown()
+    if self.HideHelp then self:HideHelp() end
     if self.OpenDropdown then self.OpenDropdown:Close() end
 end
 
@@ -1804,7 +2078,7 @@ function Window:Initialize()
             if ok then self:SetToggleKey(key) end
         end
         for _, control in ipairs(self.Controls) do
-            if control.Id then control:Restore(data.controls[control.Id]) end
+            if control.Id then control:Restore(data.controls[control.Id], data.controls) end
         end
     end
     self.Initialized = true
